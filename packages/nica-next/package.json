@@ -22,7 +22,8 @@
     "dist"
   ],
   "dependencies": {
-    "nica": "*"
+    "nica": "*",
+    "nica-react": "*"
   },
   "peerDependencies": {
     "next": "^16",
