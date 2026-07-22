@@ -1,6 +1,10 @@
 "use client";
 
-import type { SessionPayload } from "nica";
+export type SessionPayload<T extends object = Record<string, unknown>> = Omit<T, "iat" | "exp"> & {
+  iat: number;
+  exp: number;
+};
+
 import type { ReactNode } from "react";
 import { createContext, useContext } from "react";
 
