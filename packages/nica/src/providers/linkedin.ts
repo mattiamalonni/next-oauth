@@ -1,47 +1,14 @@
-import { NicaError, NicaErrorCode } from "../errors";
-import { ProviderConfig } from "../types";
+import { oauth2, type Provider, type ProviderOptions } from "./oauth2.js";
+import { getOidcProfile, OIDC_SCOPES } from "./oidc.js";
 
-export default {
-  authorizationUrl: "https://www.linkedin.com/oauth/v2/authorization",
-  tokenUrl: "https://www.linkedin.com/oauth/v2/accessToken",
-  scopes: ["openid", "profile", "email"],
-
-  normalizeProfile(rawProfile: unknown) {
-    const profile = rawProfile as Record<string, unknown>;
-
-    return {
-      id: String(profile.sub),
-      email: profile.email as string | undefined,
-      name: profile.name as string | undefined,
-      picture: profile.picture as string | undefined,
-      provider: "linkedin",
-      raw: profile,
-    };
-  },
-
-  normalizeTokens(rawTokens: unknown) {
-    const tokens = rawTokens as Record<string, unknown>;
-    return {
-      accessToken: tokens.access_token as string,
-      refreshToken: tokens.refresh_token as string | undefined,
-      tokenType: tokens.token_type as string | undefined,
-      expiresIn: tokens.expires_in as number | undefined,
-      raw: tokens,
-    };
-  },
-
-  async fetchProfile(accessToken: string) {
-    const response = await fetch("https://api.linkedin.com/v2/userinfo", {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: "application/json",
-      },
-    });
-
-    if (!response.ok) {
-      throw new NicaError(`Failed to fetch LinkedIn user: ${response.statusText}`, { code: NicaErrorCode.PROVIDER_FETCH_FAILED, provider: "linkedin" });
-    }
-
-    return response.json();
-  },
-} as Omit<ProviderConfig, "clientId" | "clientSecret" | "redirectUri">;
+/** Requires the "Sign In with LinkedIn using OpenID Connect" product. */
+export const linkedin = (options: ProviderOptions): Provider =>
+  oauth2({
+    ...options,
+    authorizationUrl: "https://www.linkedin.com/oauth/v2/authorization",
+    tokenUrl: "https://www.linkedin.com/oauth/v2/accessToken",
+    scopes: options.scopes ?? OIDC_SCOPES,
+    // LinkedIn only offers PKCE to native apps, on a separate endpoint and on request.
+    pkce: false,
+    getProfile: (tokens) => getOidcProfile("https://api.linkedin.com/v2/userinfo", tokens),
+  });

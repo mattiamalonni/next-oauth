@@ -1,32 +1,48 @@
 {
   "name": "nica-react",
+  "version": "1.0.0",
+  "description": "React hooks for nica sessions",
+  "keywords": [
+    "nica",
+    "react",
+    "session",
+    "hooks",
+    "authentication",
+    "auth"
+  ],
+  "author": "Mattia Malonni",
+  "license": "MIT",
+  "homepage": "https://github.com/mattiamalonni/nica/tree/main/packages/nica-react#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mattiamalonni/nica.git",
+    "directory": "packages/nica-react"
+  },
+  "bugs": "https://github.com/mattiamalonni/nica/issues",
   "type": "module",
-  "description": "React primitives for nica — session context and hooks",
-  "repository": "https://github.com/mattiamalonni/nica",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
-  },
-  "engines": {
-    "node": ">=22.0.0"
-  },
-  "scripts": {
-    "build": "tsc -p tsconfig.json"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist"
   ],
-  "dependencies": {
-    "nica": "*"
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean.mjs && tsc -p tsconfig.json"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "peerDependencies": {
-    "react": "^19"
-  },
-  "devDependencies": {
-    "@types/react": "^19"
+    "react": "^18 || ^19"
   }
 }

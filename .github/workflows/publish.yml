@@ -5,7 +5,13 @@ on:
     types: [created]
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   publish:
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -19,33 +25,29 @@ jobs:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
 
+      - name: Check that the release tag matches the version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "$TAG" = "$(node -p "require('./package.json').version")"
+
       - name: Update npm
         run: npm install -g npm
 
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
+      - run: npm run build
 
-      - name: Sync version from root
+      # In dependency order: nica-next depends on the others. Skips what is already on npm, so that a failed run can be repeated.
+      - name: Publish
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          AUTHOR=$(node -p "require('./package.json').author")
-          LICENSE=$(node -p "require('./package.json').license")
-          npm pkg set version="$VERSION" author="$AUTHOR" license="$LICENSE" --workspace=packages/nica
-          npm pkg set version="$VERSION" author="$AUTHOR" license="$LICENSE" --workspace=packages/nica-react
-          npm pkg set version="$VERSION" author="$AUTHOR" license="$LICENSE" --workspace=packages/nica-next
-
-      - name: Build nica
-        run: npm run build --workspace=packages/nica
-      - name: Build nica-react
-        run: npm run build --workspace=packages/nica-react
-      - name: Build nica-next
-        run: npm run build --workspace=packages/nica-next
-      - name: Publish nica
-        run: npm publish --provenance --access public
-        working-directory: packages/nica
-      - name: Publish nica-react
-        run: npm publish --provenance --access public
-        working-directory: packages/nica-react
-      - name: Publish nica-next
-        run: npm publish --provenance --access public
-        working-directory: packages/nica-next
+          case "$VERSION" in
+            *-*) TAG=next ;;
+            *) TAG=latest ;;
+          esac
+          for PACKAGE in nica nica-react nica-next; do
+            if [ -n "$(npm view "$PACKAGE@$VERSION" version 2>/dev/null)" ]; then
+              echo "$PACKAGE@$VERSION is already published"
+            else
+              npm publish --provenance --tag "$TAG" --workspace="packages/$PACKAGE"
+            fi
+          done

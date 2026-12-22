@@ -1,6 +1,8 @@
 # nica
 
-A minimal, unopinionated OAuth2 authentication library. Provides a composable API for handling OAuth flows with built-in support for multiple providers. Fully typed with TypeScript.
+Minimal OAuth login and encrypted sessions for any JavaScript server. No dependencies, no database, fully typed.
+
+With Next.js, use [`nica-next`](https://www.npmjs.com/package/nica-next). For the hooks of a React app, add [`nica-react`](https://www.npmjs.com/package/nica-react).
 
 ## Installation
 
@@ -8,143 +10,271 @@ A minimal, unopinionated OAuth2 authentication library. Provides a composable AP
 npm install nica
 ```
 
-## Usage
+Requires Node.js 22 or later, or another runtime with Web Crypto. The package is ESM; `require("nica")` works from Node.js 22.12.
+
+## Getting started
+
+**1. Configure nica.**
 
 ```typescript
-import { createNica } from "nica";
+// auth.ts
+import { createNica, github } from "nica";
 
-const auth = createNica({
+export const auth = createNica({
+  baseUrl: process.env.APP_URL!, // the URL users see, e.g. https://myapp.com
+  secret: process.env.AUTH_SECRET!, // openssl rand -base64 32
   providers: {
-    github: {
-      clientId: process.env.GITHUB_CLIENT_ID!,
-      clientSecret: process.env.GITHUB_CLIENT_SECRET!,
-      redirectUri: "https://myapp.com/auth/github/callback",
-    },
+    github: github({ clientId: process.env.GITHUB_ID!, clientSecret: process.env.GITHUB_SECRET! }),
+  },
+  onLogin: async ({ provider, profile }) => {
+    const user = await db.findOrCreateUser(provider, profile);
+    return { userId: user.id };
   },
 });
-
-// 1. Generate the authorization URL (includes CSRF state; PKCE verifier when supported)
-const { url, state, codeVerifier } = await auth.getRedirectUrl("github");
-// → save `state` and `codeVerifier` (may be undefined for providers with pkce: false)
-//   somewhere between this request and the callback (e.g. short-lived signed cookies)
-
-// 2a. Exchange the code for tokens only (e.g. to save them or call extra provider APIs)
-const tokens = await auth.exchangeCode("github", code, codeVerifier);
-
-// 2b. Or exchange + fetch the user profile in one step
-const { tokens, profile, provider } = await auth.authenticate("github", code, codeVerifier);
-// → decide what to do: save to DB, create session, etc.
 ```
 
-## Supported Providers
+**2. Mount the handler** under `/api/auth`. With Hono, or any framework based on `Request`:
 
-`google` · `github` · `facebook` · `linkedin` · `slack` · `twitter` · `microsoft` · `twitch` · `discord`
+```typescript
+app.all("/api/auth/*", (c) => auth.handler(c.req.raw));
+```
 
-## Provider Configuration
+With Express, or `node:http`:
+
+```typescript
+import { toNodeHandler } from "nica/node";
+
+app.use("/api/auth", toNodeHandler(auth.handler));
+```
+
+**3. Register the callback URL** with the provider: `https://myapp.com/api/auth/callback/github`.
+
+**4. Add the links.**
+
+```html
+<a href="/api/auth/login/github?returnTo=/dashboard">Log in with GitHub</a>
+
+<form action="/api/auth/logout" method="post"><button>Log out</button></form>
+```
+
+**5. Read the session.** `getSession` accepts a `Request`, or the request of Express and Node.js.
+
+```typescript
+const session = await auth.getSession(request);
+if (!session) return new Response("Unauthorized", { status: 401 });
+session.userId;
+```
+
+## Routes
+
+| Route                     | Description                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------- |
+| `GET /login/:provider`    | Starts a login. `returnTo` is where to go afterwards: other origins are ignored |
+| `GET /callback/:provider` | Completes a login. Only the provider uses it                                    |
+| `POST /link/:provider`    | [Links an account](#linking-accounts) to the current user. Requires `onLink`    |
+| `POST /logout`            | Deletes the session. Rejects requests from other sites                          |
+| `GET /session`            | Returns the [client session](#client-session) as JSON, or `null`                |
+
+## Options
+
+| Option                 | Default          | Description                                                                             |
+| ---------------------- | ---------------- | --------------------------------------------------------------------------------------- |
+| `baseUrl`              | required         | Public URL of the app. With `https`, cookies are `Secure`                               |
+| `secret`               | required         | At least 32 characters. For rotation, pass `[newSecret, oldSecret]`                     |
+| `providers`            | required         | The keys are the names used in URLs                                                     |
+| `onLogin`              | required         | See [below](#onlogin)                                                                   |
+| `onLink`               |                  | See [below](#linking-accounts)                                                          |
+| `validateSession`      |                  | See [below](#blocking-users-and-revoking-sessions)                                      |
+| `basePath`             | `"/api/auth"`    | Where the handler is mounted                                                            |
+| `clientSession`        |                  | See [below](#client-session)                                                            |
+| `session.maxAge`       | 7 days           | Duration in seconds                                                                     |
+| `session.cookieName`   | `"nica_session"` | With `https` it gets a `__Host-` or `__Secure-` prefix                                  |
+| `session.cookieDomain` | current host     | Set it to share the session with subdomains                                             |
+| `afterLogin`           | `"/"`            | Where to go after a login without `returnTo`                                            |
+| `afterLogout`          | `"/"`            | Where to go after a logout                                                              |
+| `errorPage`            | plain text       | Page that receives the [error code](#errors) of a failed login in the `error` parameter |
+| `onError`              | `console.error`  | Called when a login fails                                                               |
+
+### `onLogin`
+
+Receives `{ provider, profile, tokens }` and the `Request`, and returns the data to store in the session. Return `null` to reject the login.
+
+The session is a cookie, limited to 4 KB: store ids, not whole objects.
+
+| `profile`       |                                                              |
+| --------------- | ------------------------------------------------------------ |
+| `id`            | Unique within the provider                                   |
+| `email`         | Optional                                                     |
+| `emailVerified` | `true`, `false`, or `undefined` if the provider does not say |
+| `name`          | Optional display name                                        |
+| `username`      | Optional                                                     |
+| `picture`       | Optional avatar URL                                          |
+| `raw`           | Original response                                            |
+
+> [!WARNING]
+> Identify users by `provider` and `profile.id`. Match an existing user by email only if `emailVerified` is `true`: otherwise, anyone who enters someone else's address on a provider can take over their account.
+
+`tokens` contains `accessToken`, `refreshToken`, `idToken`, `expiresAt` and `raw`. If you call the provider's API later, store them in your database and renew them with `auth.oauth.refreshTokens("google", refreshToken)`.
+
+### Client session
+
+The session is encrypted, and the browser cannot see its content. To make some of it available to the frontend, choose what:
 
 ```typescript
 createNica({
-  providers: {
-    github: {
-      clientId: string;           // required
-      clientSecret: string;       // required
-      redirectUri: string;        // required — full URL, e.g. "https://myapp.com/auth/github/callback"
+  // ...
+  onLogin: async () => ({ userId: "1", name: "Ada", internalFlag: true }),
+  clientSession: ({ userId, name }) => ({ userId, name }),
+});
+```
 
-      // optional overrides
-      scopes?: string[];
-      authorizationUrl?: string;
-      tokenUrl?: string;
-      pkce?: boolean;             // default true — set to false for providers that don't support PKCE (e.g. facebook)
-      exchangeCodeForTokens?: (code: string, codeVerifier?: string) => Promise<unknown>;
-      fetchProfile?: (accessToken: string) => Promise<unknown>;
-      normalizeProfile?: (raw: unknown) => AuthProfile;
-      normalizeTokens?: (raw: unknown) => AuthTokens;
-      getAuthUrl?: () => Promise<{ url: string; state: string; codeVerifier?: string }>;
-    },
+Declare `clientSession`, `validateSession` and `onLink` after `onLogin`, or TypeScript cannot infer the type of the session.
+
+### Renewing a session
+
+A session lasts `session.maxAge` from the login. To keep active users logged in, extend it when they visit your site:
+
+```typescript
+const cookie = await auth.renewSessionCookie(request); // null in the first half of the duration
+if (cookie) response.headers.append("Set-Cookie", serializeCookie(cookie));
+```
+
+The `/session` route does it on its own, so apps with `nica-react` need nothing else.
+
+### Blocking users and revoking sessions
+
+Sessions are not stored on the server, so by default they are valid until they expire. To end them earlier, check them against your database with `validateSession`, which nica calls every time it reads a session:
+
+```typescript
+validateSession: async ({ userId, iat }) => {
+  const user = await db.getUser(userId);
+  return user !== null && !user.isBlocked && iat >= user.sessionsValidFrom;
+},
+```
+
+`iat` is the time of the login, in seconds, and renewals do not change it. To log a user out of all devices, set `sessionsValidFrom` to the current time.
+
+### Linking accounts
+
+To let users add other providers to their account, write `onLink`. It works like `onLogin`, but also receives the current session. Return `false` to refuse the account.
+
+```typescript
+onLink: async ({ provider, profile }, session) => {
+  const owner = await db.findUser(provider, profile.id);
+  if (owner) return owner.id === session.userId;
+  await db.linkAccount(session.userId, provider, profile.id);
+  return true;
+},
+```
+
+Then add a form to a page for users who are logged in:
+
+```html
+<form action="/api/auth/link/google?returnTo=/settings" method="post"><button>Connect Google</button></form>
+```
+
+If it fails, the user goes back to `returnTo`, with the [error code](#errors) in the `error` parameter; or to `errorPage`, if they are no longer logged in. If your site has a `form-action` Content Security Policy, allow the domain of the provider.
+
+### Changing a session
+
+Outside of a login, for example when a user changes their name, create the cookie yourself:
+
+```typescript
+import { serializeCookie } from "nica";
+
+response.headers.append("Set-Cookie", serializeCookie(await auth.createSessionCookie({ userId, name })));
+```
+
+`auth.clearSessionCookie()` creates the cookie that deletes the session.
+
+## Providers
+
+All providers accept `clientId`, `clientSecret`, `scopes` (replaces the default ones) and `authorizationParams` (extra parameters for the login page, e.g. `{ prompt: "select_account" }`).
+
+| Provider    | `emailVerified` | Notes                                                                                     |
+| ----------- | --------------- | ----------------------------------------------------------------------------------------- |
+| `discord`   | yes             |                                                                                           |
+| `facebook`  | no              |                                                                                           |
+| `github`    | yes             |                                                                                           |
+| `google`    | yes             | For a refresh token: `authorizationParams: { access_type: "offline", prompt: "consent" }` |
+| `linkedin`  | yes             | Add the "Sign In with LinkedIn using OpenID Connect" product to your app                  |
+| `microsoft` | no              | `tenant` restricts who can log in. Default: any account                                   |
+| `slack`     | yes             |                                                                                           |
+| `twitch`    | yes             |                                                                                           |
+| `x`         | no email        | For a refresh token, add the `offline.access` scope                                       |
+
+### Other providers
+
+With OpenID Connect (Auth0, Okta, Keycloak, Authentik, ...) you only need the issuer:
+
+```typescript
+import { oidc } from "nica";
+
+oidc({ issuer: "https://auth.mycompany.com/realms/main", clientId, clientSecret });
+```
+
+With plain OAuth 2.0, describe the endpoints and how to get the profile:
+
+```typescript
+import { oauth2 } from "nica";
+
+oauth2({
+  clientId,
+  clientSecret,
+  authorizationUrl: "https://acme.com/oauth/authorize",
+  tokenUrl: "https://acme.com/oauth/token",
+  scopes: ["profile"],
+  getProfile: async ({ accessToken }) => {
+    const response = await fetch("https://acme.com/api/me", { headers: { Authorization: `Bearer ${accessToken}` } });
+    const user = await response.json();
+    return { id: user.id, email: user.mail, name: user.fullName, raw: user };
   },
 });
 ```
 
-## Error Handling
+## Errors
 
-All errors thrown by nica are instances of `NicaError`, which extends the native `Error` with two extra fields:
+A failed login produces a `NicaError`, with `code`, `provider` and `cause`. It goes to `onError`, and its code to `errorPage`.
 
-| Field      | Type                  | Description                                    |
-| ---------- | --------------------- | ---------------------------------------------- |
-| `code`     | `NicaErrorCode`       | Machine-readable slug identifying the error    |
-| `provider` | `string \| undefined` | Provider involved, if applicable               |
-| `cause`    | `unknown`             | Underlying cause (ES2022 native `Error.cause`) |
+| Code                     | Meaning                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `access_denied`          | The user cancelled                                                                   |
+| `login_expired`          | More than 10 minutes passed, or the login started in another browser                 |
+| `login_rejected`         | `onLogin` returned `null`                                                            |
+| `login_required`         | An account can be linked only by a user who is logged in, and stays so until the end |
+| `link_rejected`          | `onLink` returned `false`                                                            |
+| `invalid_state`          | The callback belongs to another login: possible CSRF                                 |
+| `authorization_failed`   | The provider refused the login                                                       |
+| `token_request_failed`   | The provider rejected the token request, or is down                                  |
+| `profile_request_failed` | The profile could not be fetched                                                     |
+| `session_too_large`      | The session does not fit in a cookie                                                 |
 
-```typescript
-import { NicaError, NicaErrorCode } from "nica";
+Errors thrown by `onLogin` are not caught: your framework handles them like any other. `createNica` throws `invalid_config` when an option is missing.
 
-try {
-  const { tokens, profile } = await auth.authenticate("github", code, codeVerifier);
-} catch (err) {
-  if (err instanceof NicaError) {
-    console.error(err.code); // e.g. "PROVIDER_FETCH_FAILED"
-    console.error(err.provider); // e.g. "github"
-    console.error(err.cause); // underlying error, if any
-  }
-}
-```
+## Only the OAuth flow
 
-### Error codes
-
-| Code                      | When thrown                                                                              |
-| ------------------------- | ---------------------------------------------------------------------------------------- |
-| `PROVIDER_NOT_CONFIGURED` | `authenticate()` / `getRedirectUrl()` called for a provider not passed to `createNica()` |
-| `INVALID_PROVIDER_CONFIG` | Required config field missing for a provider                                             |
-| `PROVIDER_FETCH_FAILED`   | HTTP error while fetching user profile from provider                                     |
-| `TOKEN_EXCHANGE_FAILED`   | HTTP error while exchanging authorization code for tokens                                |
-| `INVALID_SESSION_CONFIG`  | Invalid session config (via `nica-next`)                                                 |
-
-## Custom Providers
-
-Any OAuth2-compatible provider can be used by supplying a full config. Built-in defaults (URLs, normalizers) are only available for the supported providers listed above.
+If you manage cookies and sessions on your own, use the client that nica is built on:
 
 ```typescript
-const auth = nica({
-  providers: {
-    keycloak: {
-      clientId: process.env.KEYCLOAK_CLIENT_ID!,
-      clientSecret: process.env.KEYCLOAK_CLIENT_SECRET!,
-      redirectUri: "https://myapp.com/auth/keycloak/callback",
-      scopes: ["openid", "profile", "email"],
-      authorizationUrl: "https://auth.mycompany.com/realms/myrealm/protocol/openid-connect/auth",
-      tokenUrl: "https://auth.mycompany.com/realms/myrealm/protocol/openid-connect/token",
-      normalizeProfile: (raw) => {
-        const p = raw as Record<string, unknown>;
-        return { id: String(p.sub), email: p.email as string, name: p.name as string, provider: "keycloak", raw: p };
-      },
-      normalizeTokens: (raw) => {
-        const t = raw as Record<string, unknown>;
-        return { accessToken: t.access_token as string, raw: t };
-      },
-      fetchProfile: async (accessToken) => {
-        const res = await fetch("https://auth.mycompany.com/realms/myrealm/protocol/openid-connect/userinfo", {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
-        return res.json();
-      },
-    },
-  },
-});
+import { createOAuthClient, github } from "nica";
+
+const oauth = createOAuthClient({ github: github({ clientId, clientSecret }) });
+
+// Redirect to `url`, and store `state` and `codeVerifier` where only this browser can return them
+const { url, state, codeVerifier } = await oauth.authorize("github", { redirectUri });
+
+// In the callback. It throws if the state does not match
+const { profile, tokens } = await oauth.callback("github", { params: requestUrl.searchParams, redirectUri, state, codeVerifier });
 ```
 
 ## Security
 
-`getRedirectUrl()` automatically generates a cryptographically random `state` parameter (CSRF protection) and, by default, a PKCE `code_verifier`/`code_challenge` pair (RFC 7636). You are responsible for persisting `state` and `codeVerifier` between the redirect and the callback (e.g. via short-lived cookies), and for verifying that the `state` received in the callback matches the one you stored.
-
-Providers that do not support PKCE (e.g. `facebook`) ship with `pkce: false` pre-configured. You can also set `pkce: false` in your own provider config to disable PKCE for a custom provider — `codeVerifier` will be `undefined` in that case.
-
-## Next.js
-
-Use [`nica-next`](https://www.npmjs.com/package/nica-next) for session management and React hooks in Next.js apps.
-
-## React
-
-Use [`nica-react`](https://www.npmjs.com/package/nica-react) for session context and `useSession()` hook in React apps.
+- Logins use a random `state` and, where the provider supports it, PKCE with S256. Both are tied to the browser by an encrypted cookie that expires after 10 minutes.
+- Cookies are encrypted with AES-256-GCM. The key derives from the secret with HKDF, and is different for sessions and logins.
+- Cookies are `HttpOnly`, `SameSite=Lax` and, with `https`, `Secure` with a `__Host-` prefix.
+- `SameSite=Lax` stops other sites from sending authenticated `POST` requests, but not `GET`: never change data in a `GET` route.
+- A stolen cookie is valid until it expires, unless you [revoke it](#blocking-users-and-revoking-sessions).
+- `POST` routes reject requests from other sites, so they cannot log users out or link accounts to them.
 
 ## License
 

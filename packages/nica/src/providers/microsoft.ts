@@ -1,47 +1,25 @@
-import { NicaError, NicaErrorCode } from "../errors";
-import { ProviderConfig } from "../types";
+import { requestResource } from "../http.js";
+import { oauth2, type Provider, type ProviderOptions } from "./oauth2.js";
 
-export default {
-  authorizationUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-  tokenUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-  scopes: ["openid", "profile", "email"],
+type MicrosoftUser = { id: string; displayName: string | null; mail: string | null; userPrincipalName: string };
 
-  normalizeProfile(rawProfile: unknown) {
-    const profile = rawProfile as Record<string, unknown>;
+export type MicrosoftOptions = ProviderOptions & {
+  /**
+   * Who can log in: a tenant id, `"organizations"`, `"consumers"` (personal accounts) or `"common"` (everyone).
+   * Default: `"common"`.
+   */
+  tenant?: string;
+};
 
-    return {
-      id: String(profile.id),
-      email: (profile.mail ?? profile.userPrincipalName) as string | undefined,
-      name: profile.displayName as string | undefined,
-      picture: undefined,
-      provider: "microsoft",
-      raw: profile,
-    };
-  },
-
-  normalizeTokens(rawTokens: unknown) {
-    const tokens = rawTokens as Record<string, unknown>;
-    return {
-      accessToken: tokens.access_token as string,
-      refreshToken: tokens.refresh_token as string | undefined,
-      tokenType: tokens.token_type as string | undefined,
-      expiresIn: tokens.expires_in as number | undefined,
-      raw: tokens,
-    };
-  },
-
-  async fetchProfile(accessToken: string) {
-    const response = await fetch("https://graph.microsoft.com/v1.0/me", {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: "application/json",
-      },
-    });
-
-    if (!response.ok) {
-      throw new NicaError(`Failed to fetch Microsoft user: ${response.statusText}`, { code: NicaErrorCode.PROVIDER_FETCH_FAILED, provider: "microsoft" });
-    }
-
-    return response.json();
-  },
-} as Omit<ProviderConfig, "clientId" | "clientSecret" | "redirectUri">;
+export const microsoft = ({ tenant = "common", ...options }: MicrosoftOptions): Provider =>
+  oauth2({
+    ...options,
+    authorizationUrl: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`,
+    tokenUrl: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
+    scopes: options.scopes ?? ["openid", "profile", "email", "User.Read"],
+    getProfile: async ({ accessToken }) => {
+      const user = await requestResource<MicrosoftUser>("https://graph.microsoft.com/v1.0/me", accessToken);
+      // No emailVerified: the administrators of a tenant can set any address.
+      return { id: user.id, email: user.mail ?? user.userPrincipalName, name: user.displayName, raw: user };
+    },
+  });

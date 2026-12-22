@@ -1,12 +1,44 @@
 {
-  "name": "nica",
-  "version": "0.9.3",
+  "name": "nica-monorepo",
+  "version": "1.0.0",
+  "private": true,
   "author": "Mattia Malonni",
   "license": "MIT",
+  "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/nica",
+    "packages/nica-react",
+    "packages/nica-next"
   ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "node e2e/run.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check:packages": "node scripts/check-packages.mjs",
+    "version": "node scripts/sync-version.mjs && npm install --package-lock-only --ignore-scripts && git add package-lock.json packages/*/package.json"
+  },
   "devDependencies": {
-    "typescript": "^5"
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "happy-dom": "^21.0.4",
+    "next": "^16.5.3",
+    "prettier": "^3.10.3",
+    "publint": "^0.3.25",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

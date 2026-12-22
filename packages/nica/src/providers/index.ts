@@ -1,21 +1,14 @@
-import { default as google } from "./google";
-import { default as github } from "./github";
-import { default as facebook } from "./facebook";
-import { default as linkedin } from "./linkedin";
-import { default as slack } from "./slack";
-import { default as twitter } from "./twitter";
-import { default as microsoft } from "./microsoft";
-import { default as twitch } from "./twitch";
-import { default as discord } from "./discord";
-
-export const PROVIDERS = {
-  google,
-  github,
-  facebook,
-  linkedin,
-  slack,
-  twitter,
-  microsoft,
-  twitch,
-  discord,
-} as const;
+export { discord } from "./discord.js";
+export { facebook } from "./facebook.js";
+export { github } from "./github.js";
+export { google } from "./google.js";
+export { linkedin } from "./linkedin.js";
+export { microsoft } from "./microsoft.js";
+export type { MicrosoftOptions } from "./microsoft.js";
+export { oauth2 } from "./oauth2.js";
+export type { Endpoints, OAuth2Options, Provider, ProviderOptions, ProviderProfile } from "./oauth2.js";
+export { oidc } from "./oidc.js";
+export type { OidcOptions } from "./oidc.js";
+export { slack } from "./slack.js";
+export { twitch } from "./twitch.js";
+export { x } from "./x.js";

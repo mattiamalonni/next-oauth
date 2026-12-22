@@ -1,6 +1,6 @@
 # nica-next
 
-Next.js adapter for [`nica`](../nica) — session management, cookie handling, and React hooks.
+OAuth login and encrypted sessions for the Next.js App Router. No database, fully typed. Built on [`nica`](https://www.npmjs.com/package/nica).
 
 ## Installation
 
@@ -8,149 +8,148 @@ Next.js adapter for [`nica`](../nica) — session management, cookie handling, a
 npm install nica-next
 ```
 
-## Usage
+Requires Next.js 15 or 16 and React 19.
+
+## Getting started
+
+**1. Configure nica** in `lib/auth.ts`:
 
 ```typescript
-import { createNica, createNicaSession, createNicaNext } from "nica-next";
+import { createNica, github } from "nica-next";
 
-const nica = createNica({
+export const auth = createNica({
+  baseUrl: process.env.APP_URL!, // the URL users see, e.g. https://myapp.com
+  secret: process.env.AUTH_SECRET!, // openssl rand -base64 32
   providers: {
-    github: {
-      clientId: process.env.GITHUB_CLIENT_ID!,
-      clientSecret: process.env.GITHUB_CLIENT_SECRET!,
-      redirectUri: "https://myapp.com/api/auth/github/callback",
-    },
+    github: github({ clientId: process.env.GITHUB_ID!, clientSecret: process.env.GITHUB_SECRET! }),
   },
-});
-
-const session = createNicaSession({
-  secret: process.env.SESSION_SECRET!,
-});
-
-const auth = createNicaNext({
-  nica,
-  session,
-  onProfile: async ({ profile }) => {
-    // Save user to DB, return data to store in session
-    const user = await db.upsertUser(profile);
-    return { userId: user.id };
+  onLogin: async ({ provider, profile }) => {
+    const user = await db.findOrCreateUser(provider, profile);
+    return { userId: user.id, name: user.name };
   },
 });
 ```
 
-**Redirect route** — `app/api/auth/[provider]/route.ts`:
+**2. Add the routes** in `app/api/auth/[...nica]/route.ts`:
 
 ```typescript
-export async function GET(_req: Request, { params }: { params: Promise<{ provider: string }> }) {
-  const { provider } = await params;
-  return auth.redirect(provider);
-}
+import { auth } from "@/lib/auth";
+
+export const { GET, POST } = auth.handlers;
 ```
 
-**Callback route** — `app/api/auth/[provider]/callback/route.ts`:
+**3. Register the callback URL** with the provider: `https://myapp.com/api/auth/callback/github`.
 
-```typescript
-import { NextRequest, NextResponse } from "next/server";
-
-export async function GET(req: NextRequest, { params }: { params: Promise<{ provider: string }> }) {
-  const { provider } = await params;
-  const { response } = await auth.callback(req, provider);
-  return NextResponse.redirect(new URL("/dashboard", req.url), { headers: response.headers });
-}
-```
-
-**Read session in a Server Component:**
-
-```typescript
-const data = await session.get();
-if (!data) redirect("/login");
-```
-
-**React session — setup:**
-
-`createNicaNext()` is server-safe and can be imported from Server Components. `useNica` lives in a separate client-only entry so it never leaks into the server bundle.
-
-```typescript
-// lib/auth.ts  (server-safe — import freely from Server Components)
-import { createNica, createNicaSession, createNicaNext } from "nica-next";
-
-const nica = createNica({ providers: { ... } });
-export const session = createNicaSession({ secret: process.env.SESSION_SECRET! });
-export const auth = createNicaNext({ nica, session, onProfile: async () => { ... } });
-```
-
-**Wrap your root layout with `SessionProvider`** — `app/layout.tsx`:
+**4. Add the links.** Use `<a>`, not `<Link>`, which would start a login just by prefetching it.
 
 ```tsx
-import { SessionProvider } from "nica-next/server";
-import { session } from "@/lib/auth";
+<a href="/api/auth/login/github?returnTo=/dashboard">Log in with GitHub</a>
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+<form action="/api/auth/logout" method="post">
+  <button>Log out</button>
+</form>
+```
+
+**5. Read the session** in Server Components, Server Actions and Route Handlers:
+
+```tsx
+import { redirect } from "next/navigation";
+import { auth } from "@/lib/auth";
+
+export default async function Dashboard() {
+  const session = await auth.getSession();
+  if (!session) redirect("/login");
+  return <p>Welcome {session.name}</p>;
+}
+```
+
+All the [options](https://www.npmjs.com/package/nica#options), [providers](https://www.npmjs.com/package/nica#providers) and [error codes](https://www.npmjs.com/package/nica#errors) are those of `nica`. Import everything from `nica-next`.
+
+> [!WARNING]
+> In `onLogin`, identify users by `provider` and `profile.id`. Match an existing user by email only if `profile.emailVerified` is `true`.
+
+## Client Components
+
+Choose what the browser can see of a session, in `lib/auth.ts`:
+
+```typescript
+createNica({
+  // ... after onLogin
+  clientSession: ({ name }) => ({ name }),
+});
+```
+
+Wrap your app in `app/layout.tsx`:
+
+```tsx
+import { SessionProvider } from "nica-next/client";
+import { auth } from "@/lib/auth";
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html>
+    <html lang="en">
       <body>
-        <SessionProvider session={session}>{children}</SessionProvider>
+        <SessionProvider initialSession={await auth.getClientSession()}>{children}</SessionProvider>
       </body>
     </html>
   );
 }
 ```
 
-**Use `useNica` in any Client Component:**
+Then use the session anywhere:
 
-```typescript
+```tsx
 "use client";
 
-import { useNica } from "nica-next/client";
+import { useSession } from "nica-next/client";
+import type { auth } from "@/lib/auth";
 
-export function Profile() {
-  const { session } = useNica<{ userId: string }>();
-  if (!session) return <p>Not authenticated</p>;
-  return <p>Welcome {session.userId}</p>;
+export function Header() {
+  const { session, logout } = useSession<typeof auth>();
+  if (!session) return <a href="/api/auth/login/github">Log in</a>;
+  return <button onClick={logout}>Log out {session.name}</button>;
 }
 ```
 
-**Destroy session (logout):**
+See the [other fields of `useSession`](https://www.npmjs.com/package/nica-react#usesession).
+
+Reading cookies in the root layout makes every page dynamic. To keep static pages, leave out `initialSession`: the browser requests the session after loading the page.
+
+## Changing the session
+
+In Server Actions and Route Handlers:
 
 ```typescript
-const res = NextResponse.redirect(new URL("/", req.url));
-await session.destroy({ response: res });
-return res;
+await auth.setSession({ userId, name: "New name" });
+await auth.clearSession();
 ```
 
-## Session Configuration
+## Blocking users and linking accounts
+
+Use [`validateSession`](https://www.npmjs.com/package/nica#blocking-users-and-revoking-sessions) and [`onLink`](https://www.npmjs.com/package/nica#linking-accounts). `validateSession` runs every time you read the session: to query the database only once for each page, wrap your function in [`cache`](https://react.dev/reference/react/cache) from React.
+
+## Proxy
+
+In `proxy.ts` (`middleware.ts` in Next.js 15), pass the request:
 
 ```typescript
-const session = createNicaSession({
-  secret: "...", // required, min 32 chars
-  strategy: "encrypted", // "encrypted" (default, AES-GCM) | "signed" (HMAC, readable payload)
-  tokenExp: 604800, // default: 7 days (seconds)
-  cookie: {
-    name: "nica_session", // default: "nica_session"
-    maxAge: 604800, // default: 7 days (seconds)
-    httpOnly: true, // default: true
-    secure: true, // default: true
-    sameSite: "lax", // default: "lax"
-    path: "/", // default: "/"
-    domain: undefined, // default: host-only
-  },
-});
+import { NextResponse, type NextRequest } from "next/server";
+import { auth } from "@/lib/auth";
+
+export async function proxy(request: NextRequest) {
+  if (!(await auth.getSession(request))) return NextResponse.redirect(new URL("/login", request.url));
+
+  // Keeps active users logged in: extends sessions that are past half of their duration
+  const response = NextResponse.next();
+  const cookie = await auth.renewSessionCookie(request);
+  if (cookie) response.cookies.set(cookie);
+  return response;
+}
+
+export const config = { matcher: "/dashboard/:path*" };
 ```
 
-## Providers
-
-Supports all providers from [`nica`](../nica#supported-providers): `google` · `github` · `facebook` · `linkedin` · `slack` · `twitter` · `microsoft` · `twitch` · `discord`
-
-Custom providers are also supported — see [`nica` docs](../nica#custom-providers).
-
-## Error Handling
-
-`redirect()` and `callback()` throw `NicaError` on failure. Additional error codes specific to `nica-next`:
-
-| Code                  | When thrown                                                                      |
-| --------------------- | -------------------------------------------------------------------------------- |
-| `PKCE_COOKIE_MISSING` | `callback()` called but the PKCE cookie is absent or expired                     |
-| `INVALID_STATE`       | PKCE cookie signature invalid, or `state` mismatch between redirect and callback |
+Use it to redirect early, not as the only protection: check the session again where you read or change data.
 
 ## License
 

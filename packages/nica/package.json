@@ -1,23 +1,53 @@
 {
   "name": "nica",
+  "version": "1.0.0",
+  "description": "Minimal OAuth login and encrypted sessions for any JavaScript server",
+  "keywords": [
+    "oauth",
+    "oauth2",
+    "openid-connect",
+    "oidc",
+    "pkce",
+    "authentication",
+    "auth",
+    "login",
+    "social-login",
+    "session"
+  ],
+  "author": "Mattia Malonni",
+  "license": "MIT",
+  "homepage": "https://github.com/mattiamalonni/nica/tree/main/packages/nica#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mattiamalonni/nica.git",
+    "directory": "packages/nica"
+  },
+  "bugs": "https://github.com/mattiamalonni/nica/issues",
   "type": "module",
-  "description": "A minimal, unopinionated OAuth2 authentication library",
-  "repository": "https://github.com/mattiamalonni/nica",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./package.json": "./package.json"
   },
+  "files": [
+    "dist"
+  ],
   "engines": {
     "node": ">=22.0.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "node ../../scripts/clean.mjs && tsc -p tsconfig.json"
   },
-  "files": [
-    "dist"
-  ]
+  "publishConfig": {
+    "access": "public"
+  }
 }

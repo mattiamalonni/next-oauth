@@ -1,41 +1,60 @@
 {
   "name": "nica-next",
+  "version": "1.0.0",
+  "description": "Next.js adapter for nica: OAuth login with encrypted cookie sessions",
+  "keywords": [
+    "nica",
+    "nextjs",
+    "next",
+    "oauth",
+    "oauth2",
+    "session",
+    "authentication",
+    "auth",
+    "app-router"
+  ],
+  "author": "Mattia Malonni",
+  "license": "MIT",
+  "homepage": "https://github.com/mattiamalonni/nica/tree/main/packages/nica-next#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mattiamalonni/nica.git",
+    "directory": "packages/nica-next"
+  },
+  "bugs": "https://github.com/mattiamalonni/nica/issues",
   "type": "module",
-  "description": "Next.js adapter for nica — session management and React hooks",
-  "repository": "https://github.com/mattiamalonni/nica",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./server": {
-      "types": "./dist/server/index.d.ts",
-      "default": "./dist/server/index.js"
-    },
     "./client": {
-      "types": "./dist/client/index.d.ts",
-      "default": "./dist/client/index.js"
-    }
-  },
-  "engines": {
-    "node": ">=22.0.0"
-  },
-  "scripts": {
-    "build": "tsc -p tsconfig.json"
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean.mjs && tsc -p tsconfig.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
-    "nica": "*"
+    "nica": "1.0.0",
+    "nica-react": "1.0.0"
   },
   "peerDependencies": {
-    "next": "^16",
+    "next": "^15 || ^16",
     "react": "^19"
-  },
-  "devDependencies": {
-    "@types/node": "^22",
-    "@types/react": "^19",
-    "next": "^16"
   }
 }

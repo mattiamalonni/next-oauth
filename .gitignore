@@ -1,13 +1,12 @@
 # Dependencies
 node_modules/
 
-
 # Build
 dist/
-
+*.tgz
 
 # Test
-test/
+coverage/
 
 # OS
 .DS_Store
